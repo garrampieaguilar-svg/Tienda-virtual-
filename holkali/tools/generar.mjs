@@ -34,6 +34,9 @@ const SHEET_CSV_URL = process.env.SHEET_CSV_URL ?? configVar("SHEET_CSV_URL");
 const VENDORS_CSV_URL = process.env.VENDORS_CSV_URL ?? configVar("VENDORS_CSV_URL");
 const SITE_URL = (process.env.SITE_URL || configVar("SITE_URL") || process.env.URL || "").replace(/\/+$/, "");
 const BRAND = "Holkali";
+// Si en index.html SHOW_PRICES = false, la vista previa al compartir tampoco muestra el precio
+// (los catálogos de Meta y TikTok sí lo llevan: es obligatorio para ellos).
+const SHOW_PRICES = !/var\s+SHOW_PRICES\s*=\s*false/.test(html);
 
 /* ---------- mismas reglas que la tienda (rowsToProducts en index.html) ---------- */
 function normKey(s) {
@@ -186,8 +189,8 @@ const shareLink = (p) => SITE_URL + "/p/" + encodeURIComponent(p.id) + "/";
 
 function productPage(p) {
   const title = p.name + " · " + (p.vendor || BRAND);
-  const desc = ((p.desc ? p.desc + ". " : "") + moneyAR(p.price) + (p.oldPrice ? " (antes " + moneyAR(p.oldPrice) + ")" : "") +
-    ". Pedilo por WhatsApp, envíos a todo el país.").slice(0, 300);
+  const priceTxt = SHOW_PRICES ? moneyAR(p.price) + (p.oldPrice ? " (antes " + moneyAR(p.oldPrice) + ")" : "") + ". " : "";
+  const desc = ((p.desc ? p.desc + ". " : "") + priceTxt + "Pedilo por WhatsApp, envíos a todo el país.").slice(0, 300);
   const img = publicPhoto(p.images[0]) || (SITE_URL ? SITE_URL + "/icons/og.png" : "");
   const target = "../../?producto=" + encodeURIComponent(p.id);
   return `<!DOCTYPE html>
@@ -204,8 +207,8 @@ function productPage(p) {
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(desc)}">
 <meta property="og:url" content="${esc(shareLink(p))}">
-${img ? `<meta property="og:image" content="${esc(img)}">\n` : ""}<meta property="product:price:amount" content="${p.price}">
-<meta property="product:price:currency" content="ARS">
+${img ? `<meta property="og:image" content="${esc(img)}">\n` : ""}${SHOW_PRICES ? `<meta property="product:price:amount" content="${p.price}">
+<meta property="product:price:currency" content="ARS">` : ""}
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}">

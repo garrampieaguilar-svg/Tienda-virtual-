@@ -1273,6 +1273,9 @@
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cn-price{display:block;padding-inline:2px;font-size:clamp(.6rem,.9vw,.72rem);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cn-price .price-off,.cn-price .price-old{display:none}
+  /* Precios ocultos (SHOW_PRICES = false): queda solo nombre y foto, con el mismo formato y animación */
+  html.no-prices .card-price,html.no-prices .cn-price,html.no-prices .pdp-price,html.no-prices .rel-price,
+  html.no-prices .recent-price,html.no-prices .cover-pick-price,html.no-prices #lbTitle small{display:none!important}
   @media (hover:hover) and (pointer:fine){
     .cn-item .cn-float{transition:scale .3s var(--ease-out)}
     .cn-item:hover .cn-float{scale:1.05}
@@ -1715,6 +1718,11 @@
   // "planilla" = link CSV de la planilla de productos de ese vendedor (mismas columnas que la de Holkali).
   // Vacío = Holkali funciona como siempre, sin vendedores.
   var VENDORS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTp2FMPyOtAoNPruJzdckA7VFQgK7Ugz47e1nVxBRO8Am6SnCuxv1FeEu8mjeCN1NfQrpkV8w73anMU/pub?gid=0&single=true&output=csv";
+
+  // Mostrar el precio en los productos publicados (tarjetas, portada, página del producto, relacionados, vistos).
+  // false = solo nombre y foto; el cliente ve el total recién en el carrito y el pedido por WhatsApp.
+  var SHOW_PRICES = false;
+  if(!SHOW_PRICES) document.documentElement.classList.add("no-prices");
 
   /* ---------- VENTAS POR REDES (Instagram · Facebook · TikTok) ---------- */
   // Dirección pública de la tienda (para links compartidos y el catálogo de Meta/TikTok). Sin barra final.
@@ -3345,7 +3353,7 @@
     var bar = document.getElementById("favBar");
     bar.hidden = activeCategory !== FAV_CAT || !list.length;
     if(bar.hidden) return;
-    var text = "¡Hola! Me interesan estos productos de Holkali:\n" + list.map(function(p){ return "• " + p.name + " (" + priceText(p) + ")"; }).join("\n");
+    var text = "¡Hola! Me interesan estos productos de Holkali:\n" + list.map(function(p){ return "• " + p.name + (SHOW_PRICES ? " (" + priceText(p) + ")" : ""); }).join("\n");
     bar.innerHTML = '<p>Tus favoritos quedan guardados en este celular.</p><a class="btn btn-solid btn-sm" target="_blank" rel="noopener" href="' + escapeHtml(waLink(text)) + '">Consultar mi lista por WhatsApp</a>';
   }
 
@@ -3441,7 +3449,8 @@
     var cat = "#" + normKey(p.category).replace(/ /g, "");
     var lines = ["✨ " + p.name];
     if(p.desc) lines.push(p.desc);
-    lines.push("💰 " + priceText(p) + (old ? " (antes " + money(old) + ")" : ""));
+    if(SHOW_PRICES) lines.push("💰 " + priceText(p) + (old ? " (antes " + money(old) + ")" : ""));
+    else lines.push("💬 Consultá el precio por WhatsApp");
     if(COUPON && COUPON.code) lines.push("🏷️ " + COUPON.percent + "% OFF en tu primera compra con el código " + COUPON.code);
     lines.push("📦 Envíos a todo el país · Pedilo por WhatsApp");
     lines.push("👉 Link en la bio o acá: " + productShareUrl(p, "ig"));
@@ -3450,7 +3459,7 @@
     return lines.join("\n");
   }
   function openShare(p){
-    var text = p.name + " · " + priceText(p);
+    var text = SHOW_PRICES ? p.name + " · " + priceText(p) : p.name + " · Holkali";
     var waUrl = "https://wa.me/?text=" + encodeURIComponent(text + "\n" + productShareUrl(p, "wa"));
     var fbUrl = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(productShareUrl(p, "fb"));
     var body = openModal("Compartir " + p.name,
@@ -3461,7 +3470,7 @@
         '<button type="button" class="btn btn-ghost" data-sh="link">Copiar link</button>' +
       '</div>' +
       '<h4>Para publicar en Instagram o TikTok</h4>' +
-      '<p>Texto listo para la descripción del post, el reel o el TikTok, con precio, cupón y link.</p>' +
+      '<p>Texto listo para la descripción del post, el reel o el TikTok, con ' + (SHOW_PRICES ? 'precio, ' : '') + 'cupón y link.</p>' +
       '<textarea class="share-caption" readonly rows="8" aria-label="Texto para publicar">' + escapeHtml(captionFor(p)) + '</textarea>' +
       '<button type="button" class="btn btn-ghost" data-sh="caption">Copiar texto para publicar</button>');
     body.querySelector('[data-sh="link"]').addEventListener("click", function(){ copyText(productShareUrl(p, "compartido"), "Link copiado"); });
@@ -3481,7 +3490,7 @@
     var old = document.getElementById("productLd"); if(old) old.remove();
     if(!p){ document.title = BASE_TITLE; if(metaDesc) metaDesc.content = BASE_DESC; return; }
     document.title = p.name + " · Holkali";
-    if(metaDesc) metaDesc.content = (p.desc ? p.desc + ". " : "") + priceText(p) + ". Pedí por WhatsApp, envíos a todo el país.";
+    if(metaDesc) metaDesc.content = (p.desc ? p.desc + ". " : "") + (SHOW_PRICES ? priceText(p) + ". " : "") + "Pedí por WhatsApp, envíos a todo el país.";
     var ld = { "@context": "https://schema.org", "@type": "Product", "name": p.name, "description": p.desc || p.name, "category": p.category,
       "brand": { "@type": "Brand", "name": (p.vendor && vendorBySlug(p.vendor)) ? vendorBySlug(p.vendor).name : "Holkali" },
       "offers": { "@type": "Offer", "priceCurrency": "ARS", "price": String(p.price), "availability": stockOf(p) === 0 ? "https://schema.org/OutOfStock" : "https://schema.org/InStock", "url": productShareUrl(p) } };
