@@ -36,3 +36,8 @@ En la planilla de productos hay una columna **Unidades**: ahí va cuántas unida
 - **Vacío**: sin límite, como antes.
 
 Importante: la tienda no descuenta sola. Cada vez que vendés, restá las unidades en la planilla.
+
+## Videos
+
+La columna **Video** acepta un link de YouTube, TikTok, Instagram (reel), Vimeo o Google Drive; se pueden poner varios separados por espacio.
+Los vendedores no pueden subir archivos a la carpeta `videos/` de Holkali. Más detalles en `GUIA-VIDEOS.md`.

@@ -469,6 +469,8 @@
   .pdp-thumb svg{width:100%;height:100%;display:block}
   .pdp-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .4s ease}
   .pdp-video.ready{opacity:1}
+  iframe.pdp-video{border:0;background:#000}
+  .pdp-sound{position:absolute;right:10px;bottom:10px;z-index:2;border:0;cursor:pointer;min-height:36px;background:rgba(243,242,238,.92);color:var(--fg);font:inherit;font-size:.72rem;font-weight:800;letter-spacing:.06em;padding:.5em .9em;border-radius:var(--radius)}
   .thumb-play{position:absolute;inset:auto 4px 4px 4px;z-index:1;font-size:.58rem;font-weight:800;letter-spacing:.06em;text-align:center;background:rgba(243,242,238,.92);color:var(--fg);border-radius:4px;padding:.2em 0}
   .pdp-thumb.on{opacity:1;border-color:var(--accent)}
   .pdp-thumb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -1778,7 +1780,10 @@
     var imgs = [];
     p.variants.forEach(function(v){ (v.images || []).forEach(function(u){ if(imgs.indexOf(u) < 0) imgs.push(u); }); });
     if(imgs.length) p.images = imgs;
-    p.video = (p.variants.filter(function(v){ return v.video; })[0] || {}).video || p.video || "";
+    var vids = [];
+    p.variants.forEach(function(v){ videosOfVariant(v).forEach(function(u){ if(vids.indexOf(u) < 0) vids.push(u); }); });
+    p.videos = vids;
+    p.video = firstDirect(vids) || p.video || ""; // p.video = el primero que es archivo: lo usan las tarjetas animadas
     var prices = p.variants.map(function(v){ return v.price; }).filter(function(x){ return isFinite(x); });
     p.price = prices.length ? Math.min.apply(null, prices) : p.price;
     p.priceMax = prices.length ? Math.max.apply(null, prices) : p.price;
@@ -1816,28 +1821,62 @@
     return (p.sizes && p.sizes.length) ? p.sizes : DEFAULT_SIZES;
   }
   function priceFor(p, color){ var v = color ? variantFor(p, color) : null; return (v && isFinite(v.price)) ? v.price : p.price; }
-  // Galería de la página de producto: el video primero (si hay) y después las fotos
+  // Galería de la página de producto: primero los videos de archivo, después las fotos y al final los
+  // reproductores de YouTube/TikTok/Instagram (pesan más: así no se cargan hasta que el cliente los elige)
   function mediaFor(p, color){
-    var v = allowVideo ? videoFor(p, color) : "";
-    return (v ? ["video:" + v] : []).concat(imagesFor(p, color));
+    var vs = allowVideo ? videosFor(p, color) : [];
+    var direct = vs.filter(function(u){ return !isEmbedUrl(u); }), embeds = vs.filter(isEmbedUrl);
+    return direct.map(function(u){ return "video:" + u; }).concat(imagesFor(p, color), embeds.map(function(u){ return "video:" + u; }));
   }
   function isVid(item){ return String(item || "").indexOf("video:") === 0; }
-  // con colores: solo el video de ese color (no mostrar el video negro si elegiste blanco)
-  function videoFor(p, color){
-    if(color && hasColors(p)){ var v = variantFor(p, color); return (v && v.video) || ""; }
-    return p.video || "";
+  // con colores: solo los videos de ese color (no mostrar el video negro si elegiste blanco)
+  function videosFor(p, color){
+    if(color && hasColors(p)) return videosOfVariant(variantFor(p, color));
+    return p.videos || (p.video ? [p.video] : []);
   }
 
-  // Video 360°: link directo (.mp4/.webm, por ejemplo de Cloudinary) o nombre de archivo en la carpeta videos/
+  /* ---------- VIDEOS ----------
+     En la columna Video (o en Foto) de la planilla se acepta, uno o varios separados por espacio o coma:
+       · nombre de archivo de la carpeta videos/ (ej: vaso.mp4)      · link directo .mp4/.webm/.mov (Cloudinary, etc.)
+       · link de Google Drive (si no carga directo, se abre el reproductor de Drive)
+       · link de YouTube (video o Short) · TikTok · Instagram (reel) · Vimeo  → se muestran con su reproductor */
+  function driveId(v){
+    var m = String(v || "").match(/drive\.google\.com\/(?:file\/d\/|open\?(?:.*&)?id=|uc\?(?:.*&)?id=)([A-Za-z0-9_-]{10,})/);
+    return m ? m[1] : "";
+  }
+  var RE_YT = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
+  var RE_TT = /tiktok\.com\/(?:@[^\/\s]+\/video|embed\/v2)\/(\d{8,25})/;
+  var RE_IG = /instagram\.com\/(?:[A-Za-z0-9._]+\/)?(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/;
+  var RE_IG_REEL = /instagram\.com\/(?:[A-Za-z0-9._]+\/)?(?:reels?|tv)\/[A-Za-z0-9_-]+/;
+  var RE_VM = /vimeo\.com\/(?:video\/)?(\d{6,})/;
   function videoUrl(v){
     v = String(v || "").trim();
     if(!v) return "";
-    var m = v.match(/drive\.google\.com\/(?:file\/d\/|open\?(?:.*&)?id=|uc\?(?:.*&)?id=)([A-Za-z0-9_-]{10,})/);
-    if(m) return "https://drive.google.com/uc?export=download&id=" + m[1];
+    var id = driveId(v);
+    if(id) return "https://drive.google.com/uc?export=download&id=" + id;
+    var m;
+    if((m = v.match(RE_YT))) return "https://www.youtube-nocookie.com/embed/" + m[1] + "?rel=0&playsinline=1&modestbranding=1";
+    if((m = v.match(RE_TT))) return "https://www.tiktok.com/embed/v2/" + m[1];
+    if((m = v.match(RE_IG))) return "https://www.instagram.com/p/" + m[1] + "/embed/";
+    if((m = v.match(RE_VM))) return "https://player.vimeo.com/video/" + m[1];
     if(/^https?:\/\//i.test(v)) return v;
     return "videos/" + v.replace(/^\/+/, "").replace(/^videos\//i, "");
   }
+  // Reproductor de otra plataforma (se muestra en un iframe, no en <video>)
+  function isEmbedUrl(u){
+    return /^https:\/\/(www\.youtube-nocookie\.com\/embed\/|www\.tiktok\.com\/embed\/|www\.instagram\.com\/p\/[^\/]+\/embed|player\.vimeo\.com\/video\/|drive\.google\.com\/file\/d\/[^\/]+\/preview)/.test(String(u || ""));
+  }
+  function firstDirect(list){ for(var i = 0; i < list.length; i++) if(!isEmbedUrl(list[i])) return list[i]; return ""; }
+  // ¿Esta dirección de la celda Foto es en realidad un video?
+  function looksLikeVideo(t){
+    t = String(t || "");
+    return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(t) || RE_YT.test(t) || RE_TT.test(t) || RE_IG_REEL.test(t) || RE_VM.test(t);
+  }
   function videosFrom(v){ return String(v || "").split(/[\s,;|]+/).map(videoUrl).filter(Boolean); }
+  // videos que alguien puso en la columna Foto
+  function videosInPhotoCell(v){ return String(v || "").split(/[\s,;|]+/).filter(looksLikeVideo).map(videoUrl).filter(Boolean); }
+  function uniq(list){ return list.filter(function(x, i){ return list.indexOf(x) === i; }); }
+  function videosOfVariant(v){ return (v && v.videos) ? v.videos : ((v && v.video) ? [v.video] : []); }
   var allowVideo = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) &&
                    !(navigator.connection && navigator.connection.saveData);
 
@@ -1950,7 +1989,7 @@
 
   // La celda Foto puede tener varias fotos separadas por espacio, coma, punto y coma o salto de línea
   function photosFrom(v){
-    return String(v || "").split(/[\s,;|]+/).map(photoUrl).filter(Boolean);
+    return String(v || "").split(/[\s,;|]+/).filter(function(t){ return t && !looksLikeVideo(t); }).map(photoUrl).filter(Boolean);
   }
 
   // Para fotos de Drive se prueban varias direcciones: si una falla, pasa a la siguiente
@@ -2047,8 +2086,7 @@
       // Filas con Categoría "Galería": las salas de la bienvenida (foto o video propio, no de los productos)
       if(GALLERY_CATEGORIES.indexOf(normKey(get("category"))) > -1){
         if(HIDDEN_VALUES.indexOf(normKey(get("available"))) > -1) return;
-        var raw = get("image"), vid = videosFrom(get("video"))[0] || "";
-        if(!vid && /\.(mp4|webm|mov)(\?|$)/i.test(raw)) vid = videoUrl(raw);
+        var raw = get("image"), vid = firstDirect(videosFrom(get("video")).concat(videosInPhotoCell(raw)));
         var gp = vid ? [] : photosFrom(raw);
         if(vid || gp.length) galleryRooms.push({ title: get("name"), text: get("desc"), image: gp[0] || "", video: vid, wall: get("color") });
         return;
@@ -2065,7 +2103,7 @@
       var oldP = parsePrice(get("oldPrice"));
       oldP = (isFinite(oldP) && oldP > price) ? oldP : null;
       var label = get("label");
-      var vid = videosFrom(get("video"))[0] || "";
+      var vids = uniq(videosFrom(get("video")).concat(videosInPhotoCell(get("image")))), vid = firstDirect(vids);
       // "no" en Disponible oculta esa fila (ese color o ese producto)
       if(HIDDEN_VALUES.indexOf(normKey(get("available"))) > -1) return;
       // Unidades en stock: columna "Unidades" (o un número en "Stock"). Vacío = sin límite; 0 = oculto
@@ -2095,9 +2133,10 @@
           sizes.forEach(function(z){ if(existing.sizes.indexOf(z) < 0) existing.sizes.push(z); });
           imgs.forEach(function(u){ if(existing.images.indexOf(u) < 0) existing.images.push(u); });
           if(!existing.video && vid) existing.video = vid;
+          existing.videos = uniq((existing.videos || []).concat(vids));
           existing.stock = (existing.stock != null && units != null) ? existing.stock + units : null;
         } else {
-          prod.variants.push({ color: c, sizes: sizes.slice(), images: imgs.slice(), price: price, oldPrice: oldP, video: vid, stock: units });
+          prod.variants.push({ color: c, sizes: sizes.slice(), images: imgs.slice(), price: price, oldPrice: oldP, video: vid, videos: vids.slice(), stock: units });
         }
       });
     });
@@ -2748,7 +2787,7 @@
         '</div>'+
         '<div class="card-body">'+
           '<div class="card-meta">'+labelHtml(p)+
-            ((allowVideo && p.video) ? '<span class="photo-count">Video 360°</span>' : (imagesOf(p).length > 1 ? '<span class="photo-count">'+imagesOf(p).length+' fotos</span>' : ''))+stockNoteHtml(p)+
+            ((allowVideo && p.video) ? '<span class="photo-count">Video 360°</span>' : (allowVideo && p.videos && p.videos.length) ? '<span class="photo-count">Video</span>' : (imagesOf(p).length > 1 ? '<span class="photo-count">'+imagesOf(p).length+' fotos</span>' : ''))+stockNoteHtml(p)+
           '</div>'+
           '<div class="card-head"><a class="card-title" href="#producto/'+p.id+'">'+escapeHtml(p.name)+'</a>'+favBtnHtml(p)+'</div>'+
           vendorTagHtml(p)+
@@ -3685,6 +3724,7 @@
     if(p){ showProduct(p, m[2] ? decodeURIComponent(m[2]) : ""); }
     else if(!pdpEl.hidden){
       pdpEl.querySelectorAll("video").forEach(function(v){ try{ v.pause(); v.removeAttribute("src"); v.load(); }catch(e){} v.remove(); });
+      pdpEl.querySelectorAll("iframe").forEach(function(f){ f.remove(); });
       pdpEl.hidden = true; pdp.p = null;
       setProductMeta(null); renderRecent();
       if(lbEl.hidden) document.documentElement.style.overflow = "";
@@ -3707,7 +3747,7 @@
     pdp.i = Math.min(pdp.i, Math.max(0, imgs.length - 1));
     Array.prototype.slice.call(main.children).forEach(function(el){
       var tag = el.tagName.toLowerCase();
-      if(el.classList.contains("media-img") || tag === "svg" || tag === "video"){ if(tag === "video"){ try{ el.pause(); }catch(e){} } el.remove(); }
+      if(el.classList.contains("media-img") || el.classList.contains("pdp-sound") || tag === "svg" || tag === "video" || tag === "iframe"){ if(tag === "video"){ try{ el.pause(); }catch(e){} } el.remove(); }
     });
     var cur = imgs[pdp.i];
     var photos = imgs.filter(function(x){ return !isVid(x); });
@@ -3717,18 +3757,46 @@
       (cur && isVid(cur) && photos.length ? imgTag(photos[0], "media-img", p.name, 1200).replace(' loading="lazy"', "") : "");
     while(w.firstChild) main.insertBefore(w.firstChild, main.firstChild);
     if(cur && isVid(cur)){
-      var v = document.createElement("video");
-      v.className = "pdp-video"; v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
-      v.setAttribute("playsinline", ""); v.setAttribute("muted", "");
-      v.setAttribute("aria-label", "Video 360° de " + p.name);
-      v.addEventListener("playing", function(){ v.classList.add("ready"); });
-      v.addEventListener("error", function(){
-        // si el video no carga, se saca de la galería y queda la foto
-        pdp.imgs = pdp.imgs.filter(function(x){ return x !== cur; }); pdp.i = 0; pdpGallery();
-      });
-      v.src = cur.slice(6);
-      main.insertBefore(v, main.querySelector(".lb-nav"));
-      var pr = v.play(); if(pr && pr.catch) pr.catch(function(){});
+      var vurl = cur.slice(6);
+      if(isEmbedUrl(vurl)){
+        // YouTube, TikTok, Instagram, Vimeo o el reproductor de Drive
+        var fr = document.createElement("iframe");
+        fr.className = "pdp-video ready";
+        fr.src = vurl;
+        fr.title = "Video de " + p.name;
+        fr.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+        fr.setAttribute("allowfullscreen", "");
+        fr.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+        main.insertBefore(fr, main.querySelector(".lb-nav"));
+      } else {
+        var v = document.createElement("video");
+        v.className = "pdp-video"; v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+        v.setAttribute("playsinline", ""); v.setAttribute("muted", "");
+        v.setAttribute("aria-label", "Video de " + p.name);
+        v.addEventListener("playing", function(){ v.classList.add("ready"); });
+        v.addEventListener("error", function(){
+          var at = pdp.imgs.indexOf(cur), id = driveId(vurl);
+          if(at < 0) return;
+          // Drive no deja reproducir directo videos pesados: se prueba con su reproductor; si no, se saca de la galería
+          if(id && !isEmbedUrl(vurl)){ pdp.imgs[at] = "video:https://drive.google.com/file/d/" + id + "/preview"; }
+          else { pdp.imgs.splice(at, 1); pdp.i = 0; }
+          pdpGallery();
+        });
+        v.src = vurl;
+        main.insertBefore(v, main.querySelector(".lb-nav"));
+        var snd = document.createElement("button");
+        snd.type = "button"; snd.className = "pdp-sound"; snd.textContent = "Sonido";
+        snd.setAttribute("aria-label", "Activar sonido del video"); snd.setAttribute("aria-pressed", "false");
+        snd.addEventListener("click", function(e){
+          e.stopPropagation();
+          v.muted = !v.muted;
+          snd.textContent = v.muted ? "Sonido" : "Silenciar";
+          snd.setAttribute("aria-pressed", v.muted ? "false" : "true");
+          snd.setAttribute("aria-label", v.muted ? "Activar sonido del video" : "Silenciar el video");
+        });
+        main.appendChild(snd);
+        var pr = v.play(); if(pr && pr.catch) pr.catch(function(){});
+      }
     }
     main.classList.toggle("has-photo", !!cur && !isVid(cur));
     document.getElementById("pdpZoom").hidden = !cur || isVid(cur);
@@ -3736,8 +3804,8 @@
     document.getElementById("pdpCount").textContent = imgs.length > 1 ? (pdp.i + 1) + " / " + imgs.length : "";
     thumbs.innerHTML = imgs.length > 1 ? imgs.map(function(u, k){
       if(isVid(u)){
-        return '<button type="button" class="pdp-thumb' + (k === pdp.i ? ' on' : '') + '" data-i="' + k + '" aria-label="Ver video 360°">' + placeholderSvg(p.color || colorFor(p.name), "") +
-          (photos.length ? imgTag(photos[0], "media-img", "", 240) : "") + '<span class="thumb-play">360°</span></button>';
+        return '<button type="button" class="pdp-thumb' + (k === pdp.i ? ' on' : '') + '" data-i="' + k + '" aria-label="Ver video">' + placeholderSvg(p.color || colorFor(p.name), "") +
+          (photos.length ? imgTag(photos[0], "media-img", "", 240) : "") + '<span class="thumb-play">' + (isEmbedUrl(u.slice(6)) ? "Video" : "360°") + '</span></button>';
       }
       return '<button type="button" class="pdp-thumb' + (k === pdp.i ? ' on' : '') + '" data-i="' + k + '" aria-label="Ver foto ' + (k + 1) + '">' + placeholderSvg(p.color || colorFor(p.name), "") + imgTag(u, "media-img", "", 240) + '</button>';
     }).join("") : "";

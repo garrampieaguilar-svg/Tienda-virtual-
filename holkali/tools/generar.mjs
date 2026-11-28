@@ -81,7 +81,9 @@ function photoUrl(v) {
   if (/^https?:\/\//i.test(v)) return v;
   return "fotos/" + v.replace(/^\/+/, "").replace(/^fotos\//i, "");
 }
-const photosFrom = (v) => String(v || "").split(/[\s,;|]+/).map(photoUrl).filter(Boolean);
+// Un video pegado en la celda Foto no es una foto: no va a los catálogos ni a la vista previa
+const looksLikeVideo = (t) => /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(t) || /(youtube\.com|youtu\.be|tiktok\.com|vimeo\.com)\//i.test(t) || /instagram\.com\/(?:[\w.]+\/)?(?:reels?|tv)\//i.test(t);
+const photosFrom = (v) => String(v || "").split(/[\s,;|]+/).filter((t) => t && !looksLikeVideo(t)).map(photoUrl).filter(Boolean);
 // Foto pública y grande, para la vista previa y los catálogos
 function publicPhoto(u) {
   if (!u) return "";
