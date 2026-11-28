@@ -32,6 +32,18 @@
      (así no se ve la tienda un segundo y después salta la animación). */
   (function(){
     try{
+      /* Links para anuncios y "link en la bio": ?producto=ID y ?v=vendedor se pasan al formato interno (#producto/ID).
+         Los UTM y el fbclid/ttclid quedan en la dirección para que los lea la medición. */
+      var q = new URLSearchParams(location.search), to = "";
+      if(q.get("producto")) to = "#producto/" + encodeURIComponent(q.get("producto"));
+      else if(q.get("v")) to = "#v/" + encodeURIComponent(q.get("v"));
+      if(to && !location.hash){
+        q.delete("producto"); q.delete("v");
+        var rest = q.toString();
+        history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + to);
+      }
+    }catch(e){}
+    try{
       var d = document.documentElement;
       var seen = sessionStorage.getItem("hk_intro_seen");
       var deep = /^#(producto|v)\//.test(location.hash);
@@ -511,6 +523,10 @@
   .modal-head h3{font-size:1.2rem}
   .modal-body{overflow-y:auto;padding:16px 18px 20px;display:flex;flex-direction:column;gap:14px;font-size:.86rem;line-height:1.55;color:var(--fg-2);min-width:0}
   .modal-body p{margin:0}
+  .share-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .share-grid .btn{min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center}
+  .share-grid [data-sh="native"],.share-grid [data-sh="link"]{grid-column:1 / -1}
+  .share-caption{width:100%;box-sizing:border-box;resize:vertical;font:inherit;font-size:.82rem;line-height:1.5;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius);background:transparent;color:inherit}
   .modal-body h4{margin:6px 0 0;font-family:var(--sans);font-size:.76rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
   .sg-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}
   .sg-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.84rem}
@@ -1700,6 +1716,27 @@
   // Vacío = Holkali funciona como siempre, sin vendedores.
   var VENDORS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTp2FMPyOtAoNPruJzdckA7VFQgK7Ugz47e1nVxBRO8Am6SnCuxv1FeEu8mjeCN1NfQrpkV8w73anMU/pub?gid=0&single=true&output=csv";
 
+  /* ---------- VENTAS POR REDES (Instagram · Facebook · TikTok) ---------- */
+  // Dirección pública de la tienda (para links compartidos y el catálogo de Meta/TikTok). Sin barra final.
+  var SITE_URL = "https://holkali.netlify.app";
+
+  // Píxel de Meta (Facebook + Instagram): Administrador de eventos → Orígenes de datos → ID del píxel (solo números).
+  // Vacío = apagado. Sirve para medir qué anuncios traen pedidos y armar públicos (quien vio un producto, quien agregó al carrito).
+  var META_PIXEL_ID = "";
+  // Píxel de TikTok: TikTok Ads Manager → Herramientas → Eventos → Web → ID del píxel. Vacío = apagado.
+  var TIKTOK_PIXEL_ID = "";
+  // Google Analytics 4 (opcional), formato G-XXXXXXX. Vacío = apagado.
+  var GA4_ID = "";
+
+  // Páginas por producto con foto y precio en la vista previa (las arma tools/generar.mjs al publicar en Netlify).
+  // true = al compartir se usa tusitio/p/<producto>/ (en WhatsApp, Instagram y Facebook se ve la foto del producto).
+  // Si esas páginas todavía no se generaron, 404.html lleva igual al producto (solo falta la foto en la vista previa).
+  // false = se comparte tusitio/?producto=<producto>.
+  var SHARE_PAGES = true;
+
+  // Hashtags que se suman al texto para publicar (botón "Copiar texto para publicar").
+  var SHARE_HASHTAGS = "#holkali #hogar #deco #envios";
+
   var CATEGORIES = []; // se arma solo a partir de la planilla
 
   // Talles: lista separada por comas en cada producto. "Único" para accesorios.
@@ -2182,6 +2219,140 @@
     try{ localStorage.setItem("noir_cart", JSON.stringify(cart)); }catch(e){}
   }
 
+  /* =====================================================================
+     DE QUÉ RED LLEGA CADA CLIENTE + PÍXELES DE META, TIKTOK Y GOOGLE
+     ===================================================================== */
+  // Se guarda el último origen conocido por 30 días y viaja en el mensaje de WhatsApp ("Llegué desde: Instagram"),
+  // así sabés qué red te vende de verdad. Para links propios usá ?utm_source=instagram (o ig, tiktok, fb, wa).
+  var SOURCE_KEY = "hk_origen_v1", SOURCE_DAYS = 30;
+  var SOURCE_NAMES = { ig:"Instagram", instagram:"Instagram", fb:"Facebook", facebook:"Facebook", meta:"Facebook / Instagram",
+    tiktok:"TikTok", tt:"TikTok", wa:"WhatsApp", whatsapp:"WhatsApp", google:"Google", yt:"YouTube", youtube:"YouTube",
+    x:"X", twitter:"X", pinterest:"Pinterest", threads:"Threads", compartido:"Link compartido", share:"Link compartido" };
+  var REFERRER_NAMES = [[/instagram\.com$/,"Instagram"],[/facebook\.com$|fb\.com$|messenger\.com$/,"Facebook"],[/tiktok\.com$/,"TikTok"],
+    [/threads\.net$/,"Threads"],[/whatsapp\.com$|wa\.me$/,"WhatsApp"],[/(^|\.)google\./,"Google"],[/youtube\.com$|youtu\.be$/,"YouTube"],[/(^|\.)(t\.co|x\.com|twitter\.com)$/,"X"]];
+  // Navegador interno de la app (cuando tocan el link desde la bio o un anuncio sin salir de Instagram/TikTok)
+  function inAppBrowser(){
+    var ua = navigator.userAgent || "";
+    if(/Instagram/i.test(ua)) return "Instagram";
+    if(/FBAN|FBAV|FB_IAB|FBIOS|FB4A|Messenger/i.test(ua)) return "Facebook";
+    if(/musical_ly|BytedanceWebview|TikTok|trill_/i.test(ua)) return "TikTok";
+    return "";
+  }
+  function detectSource(){
+    var q; try{ q = new URLSearchParams(location.search); }catch(e){ return null; }
+    var raw = String(q.get("utm_source") || q.get("ref") || q.get("origen") || "").trim();
+    var name = raw ? (SOURCE_NAMES[normKey(raw)] || raw.slice(0, 40)) : "";
+    if(!name) name = inAppBrowser();
+    if(!name && q.get("ttclid")) name = "TikTok";
+    if(!name && q.get("fbclid")) name = "Facebook / Instagram";
+    if(!name && document.referrer){
+      try{
+        var host = new URL(document.referrer).hostname.replace(/^(www|l|lm|m|web)\./, "");
+        if(host && host !== location.hostname){
+          name = host;
+          for(var i = 0; i < REFERRER_NAMES.length; i++) if(REFERRER_NAMES[i][0].test(host)){ name = REFERRER_NAMES[i][1]; break; }
+        }
+      }catch(e){}
+    }
+    if(!name) return null;
+    var ad = !!(q.get("fbclid") || q.get("ttclid") || /cpc|paid|ads?|anuncio/i.test(q.get("utm_medium") || ""));
+    return { name: name, campaign: String(q.get("utm_campaign") || "").slice(0, 60), ad: ad, at: Date.now() };
+  }
+  var visitSource = (function(){
+    var now = detectSource();
+    try{
+      if(now){ localStorage.setItem(SOURCE_KEY, JSON.stringify(now)); return now; }
+      var old = JSON.parse(localStorage.getItem(SOURCE_KEY) || "null");
+      if(old && old.name && Date.now() - old.at < SOURCE_DAYS * 864e5) return old;
+    }catch(e){}
+    return now;
+  })();
+  function sourceText(){
+    if(!visitSource) return "";
+    return visitSource.name + (visitSource.ad ? " (anuncio)" : "") + (visitSource.campaign ? " · " + visitSource.campaign : "");
+  }
+
+  var px = { meta: false, tt: false, ga: false };
+  (function initPixels(){
+    try{
+      if(/^\d{6,20}$/.test(META_PIXEL_ID)){
+        /* eslint-disable */
+        !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");
+        window.fbq("init", META_PIXEL_ID); window.fbq("track", "PageView"); px.meta = true;
+      }
+      if(/^[A-Z0-9]{10,30}$/i.test(TIKTOK_PIXEL_ID)){
+        !function(w,d,t){w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie","holdConsent","revokeConsent","grantConsent"];ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e};ttq.load=function(e,n){var r="https://analytics.tiktok.com/i18n/pixel/events.js";ttq._i=ttq._i||{};ttq._i[e]=[];ttq._i[e]._u=r;ttq._t=ttq._t||{};ttq._t[e]=+new Date;ttq._o=ttq._o||{};ttq._o[e]=n||{};var s=d.createElement("script");s.type="text/javascript";s.async=!0;s.src=r+"?sdkid="+e+"&lib="+t;var f=d.getElementsByTagName("script")[0];f.parentNode.insertBefore(s,f)}}(window,document,"ttq");
+        window.ttq.load(TIKTOK_PIXEL_ID); window.ttq.page(); px.tt = true;
+      }
+      if(/^G-[A-Z0-9]{4,}$/i.test(GA4_ID)){
+        var gs = document.createElement("script"); gs.async = true; gs.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(GA4_ID); document.head.appendChild(gs);
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function(){ window.dataLayer.push(arguments); };
+        window.gtag("js", new Date()); window.gtag("config", GA4_ID); px.ga = true;
+        /* eslint-enable */
+      }
+    }catch(e){ console.warn("No se pudieron iniciar los píxeles:", e); }
+  })();
+
+  // Un solo lugar para medir. items: [{id, name, price, qty}]. Los id son los mismos del catálogo para Meta/TikTok.
+  //   view_item      → ViewContent       (abrió un producto)
+  //   add_to_cart    → AddToCart
+  //   begin_checkout → InitiateCheckout  (tocó "Continuar con el pedido")
+  //   order_sent     → Lead (Meta) / PlaceAnOrder (TikTok) / generate_lead (Google): mandó el pedido por WhatsApp.
+  //                    No es "Purchase" porque la venta se confirma recién en el chat.
+  //   contact        → Contact (abrió WhatsApp para consultar)
+  //   search         → Search
+  var PX_EVENTS = {
+    view_item:      { meta: "ViewContent",      tt: "ViewContent",      ga: "view_item" },
+    add_to_cart:    { meta: "AddToCart",        tt: "AddToCart",        ga: "add_to_cart" },
+    begin_checkout: { meta: "InitiateCheckout", tt: "InitiateCheckout", ga: "begin_checkout" },
+    order_sent:     { meta: "Lead",             tt: "PlaceAnOrder",     ga: "generate_lead" },
+    contact:        { meta: "Contact",          tt: "Contact",          ga: "contact" },
+    search:         { meta: "Search",           tt: "Search",           ga: "search" }
+  };
+  function track(evt, d){
+    var map = PX_EVENTS[evt];
+    if(!map || !(px.meta || px.tt || px.ga)) return;
+    d = d || {};
+    var items = d.items || [], value = d.value != null ? d.value : items.reduce(function(a, it){ return a + (it.price || 0) * (it.qty || 1); }, 0);
+    try{
+      if(px.meta){
+        var m = { currency: "ARS", value: value };
+        if(items.length){ m.content_type = "product"; m.content_ids = items.map(function(it){ return it.id; }); m.contents = items.map(function(it){ return { id: it.id, quantity: it.qty || 1 }; }); m.num_items = items.reduce(function(a, it){ return a + (it.qty || 1); }, 0); }
+        if(items.length === 1) m.content_name = items[0].name;
+        if(d.search) m.search_string = d.search;
+        window.fbq("track", map.meta, m);
+      }
+      if(px.tt){
+        var t = { currency: "ARS", value: value };
+        if(items.length){ t.content_type = "product"; t.contents = items.map(function(it){ return { content_id: it.id, content_name: it.name, price: it.price, quantity: it.qty || 1 }; }); }
+        if(d.search) t.query = d.search;
+        window.ttq.track(map.tt, t);
+      }
+      if(px.ga){
+        var g = { currency: "ARS", value: value, items: items.map(function(it){ return { item_id: it.id, item_name: it.name, price: it.price, quantity: it.qty || 1 }; }) };
+        if(d.search) g.search_term = d.search;
+        if(visitSource) g.origen = visitSource.name;
+        window.gtag("event", map.ga, g);
+      }
+    }catch(e){}
+  }
+  function trackItem(p, qty, color){ return { id: p.id, name: p.name, price: priceFor(p, color || ""), qty: qty || 1 }; }
+
+  // Abrir WhatsApp. Dentro de Instagram, TikTok y Facebook las pestañas nuevas a veces no se abren: ahí se navega directo.
+  function openWhatsApp(url){
+    if(inAppBrowser()){ location.href = url; return; }
+    var a = document.createElement("a");
+    a.href = url; a.target = "_blank"; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  // Número corto de pedido, para encontrarlo en el chat y en el comprobante
+  function orderNumber(){
+    var d = new Date(), pad = function(n){ return (n < 10 ? "0" : "") + n; };
+    return "HK-" + pad(d.getDate()) + pad(d.getMonth() + 1) + "-" + String(Math.floor(1000 + Math.random() * 9000));
+  }
+
   function money(n){
     try{
       return n.toLocaleString("es-AR",{style:"currency",currency:"ARS",maximumFractionDigits:0});
@@ -2640,6 +2811,7 @@
       if(qty > room){ qty = room; showToast("Solo quedan " + stock + " unidades"); }
     }
     if(line){ line.qty = Math.min(20, line.qty + qty); } else { cart.push({id:id, qty:qty, size:size||"", color:color||""}); }
+    if(sp) track("add_to_cart", { items: [trackItem(sp, qty, color)] });
     saveCart();
     renderCartBadge();
     renderCartItems();
@@ -2907,7 +3079,12 @@
   document.getElementById("closeDrawer").addEventListener("click", closeDrawer);
   document.getElementById("closeDrawer2").addEventListener("click", closeDrawer);
   scrim.addEventListener("click", closeDrawer);
-  document.getElementById("goCheckout").addEventListener("click", showCheckoutView);
+  function linesToItems(lines){ return lines.map(function(l){ return { id: l.product.id, name: l.product.name, price: l.unit, qty: l.qty }; }); }
+  document.getElementById("goCheckout").addEventListener("click", function(){
+    var lines = cartLines();
+    if(lines.length) track("begin_checkout", { items: linesToItems(lines) });
+    showCheckoutView();
+  });
   document.getElementById("backToCart").addEventListener("click", showCartView);
   document.getElementById("editCart").addEventListener("click", showCartView);
   document.getElementById("changeZone").addEventListener("click", function(){
@@ -3017,7 +3194,10 @@
   /* =====================================================================
      CHECKOUT -> WHATSAPP
      ===================================================================== */
+  // Qué pedidos ya se mandaron (se guarda por si WhatsApp se abre en la misma pestaña y el cliente vuelve)
   var sentGroups = {};
+  try{ sentGroups = JSON.parse(sessionStorage.getItem("hk_sent_v1") || "{}") || {}; }catch(e){ sentGroups = {}; }
+  function saveSent(){ try{ sessionStorage.setItem("hk_sent_v1", JSON.stringify(sentGroups)); }catch(e){} }
   function groupSig(g){ return g.lines.map(function(l){ return l.product.id + "|" + l.size + "|" + l.color + "|" + l.qty; }).join(";"); }
   function pendingGroups(){ return groupLines(cartLines()).filter(function(g){ return sentGroups[g.key] !== groupSig(g); }); }
   var SEND_DEFAULT = "Confirmar y enviar pedido por WhatsApp";
@@ -3040,7 +3220,7 @@
     if(!validateCheckout()) return;
     var groups = groupLines(lines);
     var pend = pendingGroups();
-    if(!pend.length){ sentGroups = {}; pend = groups; }
+    if(!pend.length){ sentGroups = {}; saveSent(); pend = groups; }
     var g = pend[0];
     var name = val("fName");
     var notes = val("fNotes");
@@ -3048,6 +3228,10 @@
     var meet = isMeetup();
     var zone = val("fZone");
     var wapp = WHATSAPP_NUMBER, message;
+    var orderNo = orderNumber();
+    var orderLine = "🧾 *Pedido N.º:* " + orderNo + "\n";
+    var src = sourceText();
+    var sourceLine = src ? "\n📲 *Llegué desde:* " + src : "";
     saveCustomer();
     var pedidoLines = g.lines.map(function(l){
       return "• " + l.qty + "x " + l.product.name + (lineDetail(l) ? " (" + lineDetail(l) + ")" : "") + " - $" + l.subtotal.toLocaleString("es-AR");
@@ -3059,6 +3243,7 @@
       var vAddr = (isMeetup() || !val("fStreet")) ? "A coordinar con vos" + (zone ? " (zona: " + zone + ")" : "") : addressText();
       message =
         "¡Hola! Quiero concretar la siguiente compra (la vi en Holkali):\n" +
+        orderLine +
         "----------------------------------\n" +
         "📦 *Pedido:*\n" +
         pedidoLines + "\n" +
@@ -3068,7 +3253,7 @@
         "👤 *Cliente:* " + name + "\n" +
         "📍 *Dirección:* " + vAddr + "\n" +
         "💳 *Pago:* a coordinar con vos\n" +
-        "📝 *Notas:* " + (notes || "-");
+        "📝 *Notas:* " + (notes || "-") + sourceLine;
     } else {
       var addressLine = meet
         ? "Punto de encuentro" + (MEETING_POINT ? ": " + MEETING_POINT : " (a coordinar)") + (zone ? " (zona: " + zone + ")" : "")
@@ -3083,6 +3268,7 @@
       extra += "\n🚚 *Envío:* " + (meet ? "Sin envío (retiro en punto de encuentro)" : shipping===null ? "A coordinar" : "$"+shipping.toLocaleString("es-AR"));
       message =
         "¡Hola! Quiero concretar la siguiente compra:\n" +
+        orderLine +
         "----------------------------------\n" +
         "📦 *Pedido:*\n" +
         pedidoLines + "\n" +
@@ -3092,27 +3278,29 @@
         "📍 *Dirección:* " + addressLine + "\n" +
         dniLine +
         "💳 *Pago:* " + payment + "\n" +
-        "📝 *Notas:* " + (notes || "-");
+        "📝 *Notas:* " + (notes || "-") + sourceLine;
     }
 
     var url = "https://wa.me/" + wapp + "?text=" + encodeURIComponent(message);
-    var a = document.createElement("a");
-    a.href = url; a.target = "_blank"; a.rel = "noopener";
-    document.body.appendChild(a); a.click(); a.remove();
+    track("order_sent", { items: linesToItems(g.lines), value: g.key ? g.subtotal : total });
     sentGroups[g.key] = groupSig(g);
+    saveSent();
     updateSendButton();
     var left = pendingGroups();
-    showToast(left.length ? "Listo. Ahora falta el pedido a " + left[0].name + ": tocá el botón de nuevo" : "Abriendo WhatsApp…");
+    showToast(left.length ? "Listo. Ahora falta el pedido a " + left[0].name + ": tocá el botón de nuevo" : "Abriendo WhatsApp… Tu pedido es el " + orderNo);
+    openWhatsApp(url);
   });
 
   /* =====================================================================
      BÚSQUEDA
      ===================================================================== */
-  var searchTimer;
+  var searchTimer, searchTrackTimer;
   document.getElementById("searchInput").addEventListener("input", function(e){
     clearTimeout(searchTimer);
     var val = e.target.value;
     searchTimer = setTimeout(function(){ searchTerm = val; renderGrid(); }, 120);
+    clearTimeout(searchTrackTimer);
+    if(val.trim().length >= 3) searchTrackTimer = setTimeout(function(){ track("search", { search: val.trim().slice(0, 60) }); }, 1500);
   });
 
 
@@ -3227,15 +3415,65 @@
     });
   }
 
-  document.getElementById("pdpShare").addEventListener("click", function(){
-    if(!pdp.p) return;
-    var url = location.href.split("#")[0] + "#producto/" + pdp.p.id;
-    var data = { title: pdp.p.name + " · Holkali", text: pdp.p.name + " — " + priceText(pdp.p), url: url };
-    if(navigator.share){ navigator.share(data).catch(function(){}); return; }
-    if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(url).then(function(){ showToast("Link copiado"); }, function(){ window.open(waLink(data.text + "\n" + url), "_blank", "noopener"); });
-    } else window.open(waLink(data.text + "\n" + url), "_blank", "noopener");
-  });
+  /* ---------- compartir y publicar en redes ---------- */
+  // Link público de un producto. src = de dónde viene (para saber qué red trae ventas).
+  function productShareUrl(p, src){
+    var base = SITE_URL ? SITE_URL.replace(/\/+$/, "") : (location.origin + location.pathname.replace(/[^\/]*$/, "")).replace(/\/+$/, "");
+    var u = SHARE_PAGES ? base + "/p/" + encodeURIComponent(p.id) + "/" : base + "/?producto=" + encodeURIComponent(p.id);
+    if(src) u += (u.indexOf("?") > -1 ? "&" : "?") + "utm_source=" + encodeURIComponent(src);
+    return u;
+  }
+  function copyText(text, okMsg){
+    function fallback(){
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try{ ok = document.execCommand("copy"); }catch(e){}
+      ta.remove();
+      showToast(ok ? okMsg : "No se pudo copiar. Mantené apretado el texto para copiarlo.");
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function(){ showToast(okMsg); }, fallback);
+    else fallback();
+  }
+  // Texto listo para pegar en la descripción de un post, reel o TikTok
+  function captionFor(p){
+    var old = oldPriceFor(p, "");
+    var cat = "#" + normKey(p.category).replace(/ /g, "");
+    var lines = ["✨ " + p.name];
+    if(p.desc) lines.push(p.desc);
+    lines.push("💰 " + priceText(p) + (old ? " (antes " + money(old) + ")" : ""));
+    if(COUPON && COUPON.code) lines.push("🏷️ " + COUPON.percent + "% OFF en tu primera compra con el código " + COUPON.code);
+    lines.push("📦 Envíos a todo el país · Pedilo por WhatsApp");
+    lines.push("👉 Link en la bio o acá: " + productShareUrl(p, "ig"));
+    lines.push("");
+    lines.push((SHARE_HASHTAGS + " " + cat).trim());
+    return lines.join("\n");
+  }
+  function openShare(p){
+    var text = p.name + " · " + priceText(p);
+    var waUrl = "https://wa.me/?text=" + encodeURIComponent(text + "\n" + productShareUrl(p, "wa"));
+    var fbUrl = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(productShareUrl(p, "fb"));
+    var body = openModal("Compartir " + p.name,
+      '<div class="share-grid">' +
+        (navigator.share ? '<button type="button" class="btn btn-solid" data-sh="native">Compartir desde el celular</button>' : '') +
+        '<a class="btn btn-ghost" data-sh="wa" href="' + escapeHtml(waUrl) + '" target="_blank" rel="noopener">WhatsApp</a>' +
+        '<a class="btn btn-ghost" data-sh="fb" href="' + escapeHtml(fbUrl) + '" target="_blank" rel="noopener">Facebook</a>' +
+        '<button type="button" class="btn btn-ghost" data-sh="link">Copiar link</button>' +
+      '</div>' +
+      '<h4>Para publicar en Instagram o TikTok</h4>' +
+      '<p>Texto listo para la descripción del post, el reel o el TikTok, con precio, cupón y link.</p>' +
+      '<textarea class="share-caption" readonly rows="8" aria-label="Texto para publicar">' + escapeHtml(captionFor(p)) + '</textarea>' +
+      '<button type="button" class="btn btn-ghost" data-sh="caption">Copiar texto para publicar</button>');
+    body.querySelector('[data-sh="link"]').addEventListener("click", function(){ copyText(productShareUrl(p, "compartido"), "Link copiado"); });
+    body.querySelector('[data-sh="caption"]').addEventListener("click", function(){ copyText(captionFor(p), "Texto copiado: pegalo en Instagram o TikTok"); });
+    var wa = body.querySelector('[data-sh="wa"]');
+    wa.addEventListener("click", function(e){ if(inAppBrowser()){ e.preventDefault(); openWhatsApp(wa.href); } });
+    var nat = body.querySelector('[data-sh="native"]');
+    if(nat) nat.addEventListener("click", function(){
+      navigator.share({ title: p.name + " · Holkali", text: text, url: productShareUrl(p, "compartido") }).catch(function(){});
+    });
+  }
+  document.getElementById("pdpShare").addEventListener("click", function(){ if(pdp.p) openShare(pdp.p); });
 
   // Título, descripción y ficha para Google de cada producto (y vuelta a la tienda al cerrar)
   var BASE_TITLE = document.title, metaDesc = document.querySelector('meta[name="description"]'), BASE_DESC = metaDesc ? metaDesc.content : "";
@@ -3245,7 +3483,8 @@
     document.title = p.name + " · Holkali";
     if(metaDesc) metaDesc.content = (p.desc ? p.desc + ". " : "") + priceText(p) + ". Pedí por WhatsApp, envíos a todo el país.";
     var ld = { "@context": "https://schema.org", "@type": "Product", "name": p.name, "description": p.desc || p.name, "category": p.category,
-      "offers": { "@type": "Offer", "priceCurrency": "ARS", "price": String(p.price), "availability": "https://schema.org/InStock", "url": location.href } };
+      "brand": { "@type": "Brand", "name": (p.vendor && vendorBySlug(p.vendor)) ? vendorBySlug(p.vendor).name : "Holkali" },
+      "offers": { "@type": "Offer", "priceCurrency": "ARS", "price": String(p.price), "availability": stockOf(p) === 0 ? "https://schema.org/OutOfStock" : "https://schema.org/InStock", "url": productShareUrl(p) } };
     var img = imagesOf(p)[0]; if(img) ld.image = imgSources(img, 1200)[0];
     var sc = document.createElement("script"); sc.type = "application/ld+json"; sc.id = "productLd"; sc.textContent = JSON.stringify(ld);
     document.head.appendChild(sc);
@@ -3444,6 +3683,14 @@
     }
   }
   window.addEventListener("hashchange", route);
+  // Consultas por WhatsApp (burbuja y "Escribir por WhatsApp")
+  ["waBubble", "pdpAsk", "faqWa", "footerWa"].forEach(function(id){
+    var el = document.getElementById(id); if(!el) return;
+    el.addEventListener("click", function(e){
+      track("contact", pdp.p && !pdpEl.hidden ? { items: [trackItem(pdp.p, 1)] } : {});
+      if(inAppBrowser() && el.href && /wa\.me/.test(el.href)){ e.preventDefault(); openWhatsApp(el.href); }
+    });
+  });
 
   function pdpGallery(){
     var main = document.getElementById("pdpMain"), thumbs = document.getElementById("pdpThumbs"), p = pdp.p;
@@ -3497,6 +3744,7 @@
   function showProduct(p, color){
     var first = pdpEl.hidden || !pdp.p || pdp.p.id !== p.id;
     pdp.p = p; pdp.qty = 1;
+    if(first) track("view_item", { items: [trackItem(p, 1, color)] });
     document.getElementById("pdpQty").textContent = "1";
     document.getElementById("pdpCat").textContent = p.category;
     document.getElementById("pdpCrumb").textContent = p.category;
@@ -3601,7 +3849,7 @@
       if(st.color) det.push(st.color);
       if(sizeLabel(st.size)) det.push("talle " + st.size);
       text = "¡Hola! Quiero consultar por: " + pdp.p.name + (det.length ? " (" + det.join(", ") + ")" : "") + "\n" +
-        location.origin + location.pathname + "#producto/" + pdp.p.id;
+        productShareUrl(pdp.p);
       ask.href = waLink(text);
     }
     b.href = waLink(text);

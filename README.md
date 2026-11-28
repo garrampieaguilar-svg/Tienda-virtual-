@@ -7,6 +7,9 @@ productos (a mano o importando el archivo del sistema de facturación).
 Hecha con **Next.js 14** (App Router), **Supabase** (base de datos, ingreso, archivos y tiempo
 real) y **Tailwind CSS**. Pensada primero para el celular.
 
+> **Holkali**, la tienda para vender por Instagram, TikTok y Facebook (pedidos por WhatsApp, catálogo en
+> Google Sheets), está en [`holkali/`](holkali/). Cómo usarla con redes y anuncios: [`holkali/GUIA-REDES.md`](holkali/GUIA-REDES.md).
+
 ## Índice
 
 1. [Qué hace](#qué-hace)

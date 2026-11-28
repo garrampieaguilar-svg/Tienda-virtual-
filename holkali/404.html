@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holkali</title>
+<meta name="robots" content="noindex">
+<script>
+  // Links de producto (/p/<producto>/) que todavía no se generaron: se abre la tienda con ese producto.
+  (function(){
+    var m = location.pathname.match(/\/p\/([^\/]+)\/?$/);
+    var root = location.pathname.replace(/\/p\/[^\/]+\/?$/, "/").replace(/[^\/]*$/, "");
+    var extra = location.search.replace(/^\?/, "&");
+    location.replace(m ? root + "?producto=" + m[1] + extra : "/");
+  })();
+</script>
+<style>body{font-family:system-ui,sans-serif;background:#f3f2ee;color:#111;display:grid;place-items:center;min-height:100vh;margin:0}a{color:inherit}</style>
+</head>
+<body><p>Esta página no existe. <a href="/">Ir a la tienda Holkali</a></p></body>
+</html>

@@ -1,0 +1,23 @@
+# Publicación en Netlify conectada a GitHub.
+# En Netlify: Site configuration → Build & deploy → Base directory = holkali
+# En cada publicación se generan las páginas por producto y los catálogos de Meta/TikTok desde la planilla.
+[build]
+  publish = "."
+  command = "node tools/generar.mjs"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# Los catálogos se leen desde Meta y TikTok: que no queden viejos en caché
+[[headers]]
+  for = "/catalogo/*"
+  [headers.values]
+    Content-Type = "text/csv; charset=utf-8"
+    Cache-Control = "public, max-age=900"
+
+# Las herramientas y plantillas no son parte del sitio
+[[redirects]]
+  from = "/tools/*"
+  to = "/404.html"
+  status = 404
+  force = true
