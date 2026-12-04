@@ -212,6 +212,7 @@ poné `NEXT_PUBLIC_GOOGLE_LOGIN=true`.
 | `0005_panel.sql`          | Panel: usuarios, cambio de estado de pedidos e importación masiva                    |
 | `0006_importacion.sql`    | Ajustes de la importación                                                            |
 | `0007_indices.sql`        | Índices y ajustes de rendimiento                                                     |
+| `0008_limite_pedidos.sql`  | Tope de pedidos: 5 por teléfono por hora y 100 cada 10 minutos en toda la tienda     |
 | `seed.sql`                | Datos de ejemplo (opcional)                                                          |
 
 Tablas principales: `products`, `categories` (dos niveles), `orders`, `order_items`, `settings`
